@@ -1,6 +1,5 @@
 import Delimiter from '@editorjs/delimiter';
 import Embed from '@editorjs/embed';
-import Header from '@editorjs/header';
 import List from '@editorjs/list';
 import Paragraph from '@editorjs/paragraph';
 import Raw from '@editorjs/raw';
@@ -15,6 +14,7 @@ import TextColor from 'editorjs-text-color-plugin';
 import LinkTool from './plugins/link';
 import FontSizeTool from './plugins/fontSize';
 import RemoveFormat from './plugins/removeFormat';
+import HeaderWithBreaks from './plugins/headerWithBreaks';
 import MediaLibrary from './plugins/mediaLibrary';
 import IconBlock from './plugins/iconBlock';
 import KbButton from './plugins/kbButton';
@@ -178,7 +178,7 @@ export function buildBaseTools(context) {
     // end of the inline toolbar (toolbar order is registration order).
     removeFormat: RemoveFormat,
     header: {
-      class: Header,
+      class: HeaderWithBreaks,
       inlineToolbar: true,
     },
     icon: {
