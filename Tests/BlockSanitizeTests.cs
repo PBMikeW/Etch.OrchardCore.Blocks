@@ -126,6 +126,17 @@ public class BlockSanitizeTests
     }
 
     [Fact]
+    public void A_header_keeps_its_line_breaks_and_inline_formatting()
+    {
+        const string text = "Line one<br>Line <b>two</b> <a href=\"/about-us\">in</a><br>";
+
+        var result = BlockTextSanitizer.Sanitize(null, Doc(Block("h", "header", new { text, level = 2 })), Sanitize);
+
+        Assert.Equal(text, (string)Saved(result).SelectToken("$.blocks[0].data.text")!);
+        Assert.False(result.Changed);
+    }
+
+    [Fact]
     public void A_new_tab_link_gets_noopener_noreferrer()
     {
         Assert.Equal("<a href=\"https://x.test/\" target=\"_blank\" rel=\"nofollow noopener noreferrer\">x</a>",

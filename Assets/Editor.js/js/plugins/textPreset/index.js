@@ -55,10 +55,9 @@ import {
  * is what the tools' own exporters do), which is far too destructive for a menu
  * click that may be hitting four blocks at once.
  *
- * Known cost of the conversions that do still happen: a paragraph with a <br>
- * in it loses the <br> on the way to a heading, because blocks.convert()
- * sanitises against the NEW tool and @editorjs/header's sanitiser config does
- * not allow one.
+ * Conversions sanitise against the NEW tool (blocks.convert()); a paragraph's
+ * <br> survives the move to a heading because the header tool is
+ * HeaderWithBreaks (../headerWithBreaks), which allows it.
  *
  * Batching. EditorJS delivers one batched `onChange` per user action (its
  * modification observer holds mutations for 400 ms), so the N blocks.update()
