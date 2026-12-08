@@ -9,6 +9,12 @@ import './index.css';
  *
  * Applies `text-align` to the block wrapper in the editor so the
  * preview matches the published page.
+ *
+ * A block with no alignment saves none (left is the default). An explicit
+ * "left" - stored, or picked in the settings - is saved as "left": the
+ * server writes it as `text-align:left`, which matters inside a widget the
+ * theme centres (`.widget-align-center`), so dropping it on save would move
+ * the text.
  */
 export default class AlignmentTune {
   static get isTune() {
@@ -20,6 +26,7 @@ export default class AlignmentTune {
     this.block = block;
     this.data = data || {};
     this.alignment = this.data.alignment || 'left';
+    this.explicit = Boolean(this.data.alignment);
   }
 
   render() {
@@ -62,6 +69,7 @@ export default class AlignmentTune {
 
       btn.addEventListener('click', () => {
         this.alignment = align.name;
+        this.explicit = true;
 
         wrapper
           .querySelectorAll('.alignment-tune__btn')
@@ -100,7 +108,7 @@ export default class AlignmentTune {
   }
 
   save() {
-    if (!this.alignment || this.alignment === 'left') {
+    if (!this.alignment || (this.alignment === 'left' && !this.explicit)) {
       return undefined;
     }
     return { alignment: this.alignment };
