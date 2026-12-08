@@ -14,7 +14,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const tuneUrl = pathToFileURL(resolve(scriptsDir, "..", "Assets", "Editor.js", "js", "plugins", "alignmentTune", "index.js")).href;
 
+// Real files are loaded as ESM here (as factory.check.mjs does), so Node doesn't warn MODULE_TYPELESS_PACKAGE_JSON.
 const hooks = String.raw`
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 export async function resolve(specifier, context, next) {
   if (/\.s?css$/.test(specifier)) {
     return { url: "stub:css", shortCircuit: true };
@@ -24,6 +27,9 @@ export async function resolve(specifier, context, next) {
 export async function load(url, context, next) {
   if (url === "stub:css") {
     return { format: "module", source: "export default {};", shortCircuit: true };
+  }
+  if (url.startsWith("file:") && url.endsWith(".js")) {
+    return { format: "module", source: await readFile(fileURLToPath(url), "utf8"), shortCircuit: true };
   }
   return next(url, context);
 }
