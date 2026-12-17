@@ -110,3 +110,57 @@ html[data-bs-theme='dark'] {
 .codex-editor:has(.ce-popover--open-top.ce-popover--opened) {
   z-index: 20;
 }
+
+/**
+ * Delete at the edge of the block settings menu nearest its button.
+ *
+ * Editor.js lists its own tunes (Move up, Delete, Move down) after every tool
+ * setting and tune, which on an image block put Delete below the fold of a
+ * 640px menu. ../js/plugins/settingsDelete makes it one click; this puts it
+ * next to the gear that opened the menu, and keeps it there while the list
+ * scrolls: first when the menu opens downward, last when popoverFlip opens it
+ * upward. A menu taller than the room on either side runs off the far edge of
+ * the window (popoverFlip picks the roomier side), so the near edge is the one
+ * that is on screen. `order` and `position: sticky` change neither the list's
+ * height, which is what Editor.js measures (on a clone, see above) to place
+ * the menu, nor keyboard navigation, which keeps Editor.js's own order.
+ *
+ * Settings menu only: the toolbox ("+") and the inline toolbar are separate
+ * popovers and keep their order.
+ */
+.ce-settings .ce-popover__items {
+  display: flex;
+  flex-direction: column;
+}
+
+.ce-settings .ce-popover-item[data-item-name='delete'] {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  order: -1;
+  margin-bottom: 4px;
+  background-color: var(--color-background);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.08);
+}
+
+.ce-settings .ce-popover-item[data-item-name='delete']:hover {
+  background-color: var(--color-background-item-hover);
+}
+
+.ce-settings .ce-popover--open-top .ce-popover-item[data-item-name='delete'] {
+  top: auto;
+  bottom: 0;
+  order: 1;
+  margin: 4px 0 0;
+  box-shadow: 0 -1px 0 rgba(0, 0, 0, 0.08);
+}
+
+/*
+ * The toolbar's buttons, hidden while the caret is in the block they sit on
+ * (js/plugins/toolbarCaret). Visibility keeps their space, so the popovers
+ * anchored to them stay put, and lets the text underneath take the clicks.
+ * The toolbox and settings menu live in the same element and stay visible.
+ */
+.ce-toolbar.pb-toolbar--caret-block .ce-toolbar__actions > :not(.ce-toolbox):not(.ce-settings) {
+  visibility: hidden;
+}

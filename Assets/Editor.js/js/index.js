@@ -18,7 +18,9 @@ window.EtchBlocks = { create: createBlockEditor };
  * The OrchardCore Blocks part/field editor: one editor bound to the hidden
  * input the form posts. A thin wrapper over the factory that keeps what the
  * edit views and other admin scripts rely on: the hidden input is written and
- * `contentpreview:render` fired on every change (and after an undo), the
+ * `contentpreview:render` fired on every change (and after an undo), with
+ * `detail.source` 'blocks-editor' so a listener can tell an edit inside an
+ * editor, which never adds, moves or removes a widget, from a page change; the
  * editor joins the page-wide undo timeline, `window.__editorJSInstances[id]`
  * is `{ editor, hiddenFieldId }`, and the form's submit saves the editor.
  */
@@ -62,7 +64,7 @@ window.initializeEditorJS = (
   // write it: the editor's own onChange, and an undo (which fires none).
   const saveToField = (outputData) => {
     $hiddenField.value = JSON.stringify(outputData);
-    document.dispatchEvent(new Event('contentpreview:render'));
+    document.dispatchEvent(new CustomEvent('contentpreview:render', { detail: { source: 'blocks-editor' } }));
   };
 
   // The editor is created, and registered in window.__editorJSInstances,

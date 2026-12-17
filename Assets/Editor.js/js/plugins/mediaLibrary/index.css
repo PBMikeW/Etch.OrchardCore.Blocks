@@ -30,6 +30,18 @@
             max-width: 100%;
         }
 
+        /* A shown image can be selected (ui.js, applySelectable): a click
+           focuses it, the ring is the selection, and Delete or Backspace then
+           removes the block. PB Blue 500, the admin theme's focus colour. */
+        .media-library-item__selectable {
+            cursor: pointer;
+        }
+
+        .media-library-item__selectable:focus {
+            outline: 2px solid var(--pb-blue-500, #002D6A);
+            outline-offset: 2px;
+        }
+
 
         .media-library-item__caption[contentEditable=true][data-placeholder]::before {
             position: absolute;

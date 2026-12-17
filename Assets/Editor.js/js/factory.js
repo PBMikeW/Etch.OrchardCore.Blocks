@@ -24,6 +24,8 @@ import TextPresetTune, { attachTextPresets } from './plugins/textPreset';
 import { attachUndo, detachUndo, recordChange } from './plugins/crossWidgetUndo';
 import { attachPopoverFlip } from './plugins/popoverFlip';
 import { attachPopoverAnchor } from './plugins/popoverAnchor';
+import { attachSettingsDelete } from './plugins/settingsDelete';
+import { attachToolbarCaret } from './plugins/toolbarCaret';
 import withScopedActiveState from './plugins/utils/colorActiveState';
 import withScopedSurround from './plugins/utils/colorSurroundScope';
 
@@ -125,13 +127,17 @@ export class LockedRaw extends Raw {
 
 /**
  * Flip the block-toolbar popovers upward when they would open off the bottom
- * of the viewport, and open the block-settings popover under the gear button
- * (or beside the block text for Ctrl/Cmd + "/"). Both are page-wide and
- * idempotent, so every editor can ask for them and they attach once.
+ * of the viewport, open the block-settings popover under the gear button
+ * (or beside the block text for Ctrl/Cmd + "/"), make its Delete one click,
+ * and hide the toolbar's buttons while the caret is in their block. All are
+ * page-wide and idempotent, so every editor can ask for them and they attach
+ * once.
  */
 export function attachPageSingletons() {
   attachPopoverFlip();
   attachPopoverAnchor();
+  attachSettingsDelete();
+  attachToolbarCaret();
 }
 
 /**
