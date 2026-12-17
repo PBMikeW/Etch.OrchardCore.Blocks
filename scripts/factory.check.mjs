@@ -36,6 +36,8 @@ const REAL = new Set([
   "plugins/crossWidgetUndo/index.js",
   "plugins/popoverFlip/index.js",
   "plugins/popoverAnchor/index.js",
+  "plugins/settingsDelete/index.js",
+  "plugins/toolbarCaret/index.js",
   "plugins/utils/legacyMarkup.js",
   "plugins/utils/colorActiveState.js",
   "plugins/utils/colorSurroundScope.js",
@@ -444,8 +446,10 @@ await check("initializeEditorJS writes the hidden input, fires contentpreview:re
   hidden.value = JSON.stringify({ blocks: [{ type: "paragraph", data: { text: "Saved" } }] });
   addElement("Part");
   let previews = 0;
-  document.addEventListener("contentpreview:render", () => {
+  let previewSource = null;
+  document.addEventListener("contentpreview:render", (event) => {
     previews += 1;
+    previewSource = event.detail && event.detail.source;
   });
 
   window.initializeEditorJS("/tenant", "Part", "Part_Data", "Article", "BlockBodyPart", "", "");
@@ -463,6 +467,7 @@ await check("initializeEditorJS writes the hidden input, fires contentpreview:re
   await sleep(0);
   assert.equal(JSON.parse(hidden.value).blocks[0].data.text, "Edited", "hidden input written straight away");
   assert.equal(previews, 1, "contentpreview:render fired");
+  assert.equal(previewSource, "blocks-editor", "the render says it came from an editor");
 
   form.listeners.submit[0]({});
   await sleep(10);
@@ -554,6 +559,267 @@ await check("raw HTML tool is locked without ManageRawBlocks (allowRawBlocks: fa
   addElement("RawOld");
   window.initializeEditorJS("/tenant", "RawOld", "RawOld_Data", "Article", "BlockBodyPart", "", "");
   assert.equal(lastEditor().config.tools.raw, Raw, "older callers with no options keep the full raw tool");
+});
+
+// The block settings Delete: one click, on the block the menu was opened for.
+function settingsDeleteFixture(id) {
+  const calls = [];
+  const holder = addElement(id);
+  const codexEditor = new FakeElement("");
+  codexEditor.parentElement = holder;
+  const editor = {
+    blocks: {
+      getCurrentBlockIndex: () => 2,
+      delete: (index) => calls.push(["delete", index]),
+    },
+    toolbar: { close: () => calls.push(["close"]) },
+  };
+  window.__editorJSInstances = { ...registry(), [id]: { editor, hiddenFieldId: null } };
+  const popover = new FakeElement("");
+  const item = new FakeElement("", { closestMap: { ".codex-editor": codexEditor } });
+  item.closestMap['.ce-settings > .ce-popover'] = popover;
+  item.closestMap['.ce-popover-item[data-item-name="delete"]'] = item;
+  return { calls, item, codexEditor };
+}
+
+function domEvent(type, target, extra = {}) {
+  const event = { type, target, ...extra, prevented: false, stopped: false };
+  event.preventDefault = () => {
+    event.prevented = true;
+  };
+  event.stopPropagation = () => {
+    event.stopped = true;
+  };
+  event.stopImmediatePropagation = () => {
+    event.stopped = true;
+  };
+  return event;
+}
+
+await check("block settings Delete deletes on the first click and closes the toolbar", async () => {
+  const { calls, item } = settingsDeleteFixture("delete-click");
+  const [onDeleteIntent] = listenersNamed("onDeleteIntent").filter((l) => l.type === "click").map((l) => l.fn);
+  assert.ok(onDeleteIntent, "attached by the factory, capture phase on document");
+
+  const click = domEvent("click", item);
+  onDeleteIntent(click);
+  assert.deepEqual(calls, [["delete", 2], ["close"]], "the current block, then the toolbar");
+  assert.equal(click.prevented && click.stopped, true, "Editor.js never sees the click, so no confirmation");
+
+  const other = domEvent("click", new FakeElement(""));
+  onDeleteIntent(other);
+  assert.equal(other.stopped, false, "any other click is left alone");
+  assert.equal(calls.length, 2);
+});
+
+await check("block settings Delete takes Enter on the focused item, and nothing without an editor", async () => {
+  const { calls, item, codexEditor } = settingsDeleteFixture("delete-enter");
+  const [onDeleteIntent] = listenersNamed("onDeleteIntent").filter((l) => l.type === "keydown").map((l) => l.fn);
+  item.classList = { contains: (name) => name === "ce-popover-item--focused" };
+  let menuOpen = false;
+  const popover = new FakeElement("");
+  popover.classList = { contains: (name) => menuOpen && name === "ce-popover--opened" };
+  popover.querySelector = () => item;
+  codexEditor.querySelector = (selector) => (selector === ".ce-settings > .ce-popover" ? popover : null);
+  const typing = new FakeElement("", { closestMap: { ".codex-editor": codexEditor } });
+
+  const closed = domEvent("keydown", typing, { key: "Enter" });
+  onDeleteIntent(closed);
+  assert.equal(closed.stopped, false, "a closed menu's leftover focus never deletes on Enter");
+
+  menuOpen = true;
+  const altText = new FakeElement("", { closestMap: { ".codex-editor": codexEditor, ".ce-popover": popover } });
+  const inField = domEvent("keydown", altText, { key: "Enter" });
+  onDeleteIntent(inField);
+  assert.equal(inField.stopped, false, "Enter in the menu's own alt text field is the field's");
+
+  const composing = domEvent("keydown", typing, { key: "Enter", isComposing: true });
+  onDeleteIntent(composing);
+  assert.equal(composing.stopped, false, "Enter that ends an IME composition is not a choice");
+  assert.equal(calls.length, 0);
+
+  const enter = domEvent("keydown", typing, { key: "Enter" });
+  onDeleteIntent(enter);
+  assert.deepEqual(calls, [["delete", 2], ["close"]]);
+  assert.equal(enter.stopped, true);
+
+  const letter = domEvent("keydown", typing, { key: "a" });
+  onDeleteIntent(letter);
+  assert.equal(letter.stopped, false, "other keys pass");
+
+  codexEditor.parentElement = addElement("not-registered");
+  const orphan = domEvent("click", item);
+  onDeleteIntent(orphan);
+  assert.equal(orphan.stopped, false, "no editor found: Editor.js keeps its own behaviour");
+  assert.equal(calls.length, 2);
+});
+
+await check("Delete or Backspace on a selected image removes its own block and moves the caret", async () => {
+  const { default: MediaLibraryTool } = await import(jsRoot + "plugins/mediaLibrary/index.js");
+  const calls = [];
+  const api = {
+    blocks: {
+      getBlockIndex: (id) => (id === "img-1" ? 3 : -1),
+      delete: (index) => calls.push(["delete", index]),
+      getBlocksCount: () => 5,
+    },
+    caret: { setToBlock: (index, where) => calls.push(["caret", index, where]) },
+  };
+  const tool = new MediaLibraryTool({ data: {}, api, config: { id: "x" }, block: { id: "img-1" } });
+
+  tool._deleteBlock("previous");
+  assert.deepEqual(calls, [["delete", 3], ["caret", 2, "end"]], "Backspace: to the end of the block before");
+
+  calls.length = 0;
+  tool._deleteBlock("next");
+  assert.deepEqual(calls, [["delete", 3], ["caret", 3, "start"]], "Delete: to the block that took its place");
+
+  calls.length = 0;
+  tool.block = { id: "gone" };
+  tool._deleteBlock("next");
+  assert.deepEqual(calls, [], "a block it cannot find is not guessed at");
+});
+
+await check("the media pager's href=\"#\" links no longer jump the page", async () => {
+  const { attachMediaPagerGuard } = await import(jsRoot + "plugins/mediaLibrary/index.js");
+  attachMediaPagerGuard();
+  attachMediaPagerGuard();
+  const guards = documentListeners.filter((l) => l.type === "click" && l.options === true && /pagerLink/.test(l.fn.toString()));
+  assert.equal(guards.length, 1, "attached once, capture phase");
+
+  const frames = [];
+  globalThis.requestAnimationFrame = (fn) => frames.push(fn);
+  const modal = new FakeElement("modal");
+  const body = new FakeElement("body");
+  modal.scrollTop = 500;
+  body.scrollTop = 300;
+  const app = new FakeElement("mediaApp", { closestMap: { ".modal": modal, ".modal-body": body } });
+  const link = new FakeElement("", { closestMap: { "#mediaApp": app } });
+  link.closestMap['#mediaApp a.page-link[href="#"]'] = link;
+
+  const click = domEvent("click", link);
+  guards[0].fn(click);
+  assert.equal(click.prevented, true, "the '#' navigation is cancelled");
+  assert.equal(click.stopped, false, "Vue's own click handler still runs");
+  frames.forEach((fn) => fn());
+  assert.equal(modal.scrollTop, 0, "the modal shows the top of the new page");
+  assert.equal(body.scrollTop, 0);
+
+  const elsewhere = domEvent("click", new FakeElement(""));
+  guards[0].fn(elsewhere);
+  assert.equal(elsewhere.prevented, false, "other clicks are untouched");
+});
+
+// The toolbar's buttons hide while the caret is in the block they sit on.
+function classSet(...names) {
+  const set = new Set(names);
+  return {
+    add: (name) => set.add(name),
+    remove: (name) => set.delete(name),
+    contains: (name) => set.has(name),
+    toggle: (name, force) => {
+      if (force) {
+        set.add(name);
+      } else {
+        set.delete(name);
+      }
+      return force;
+    },
+  };
+}
+
+function rectAt(top, height) {
+  return () => ({ top, bottom: top + height });
+}
+
+function caretFixture() {
+  const codexEditor = new FakeElement("");
+  const toolbar = new FakeElement("");
+  toolbar.classList = classSet("ce-toolbar", "ce-toolbar--opened");
+  toolbar.getBoundingClientRect = rectAt(100, 30);
+  codexEditor.querySelector = (selector) => (selector === ":scope > .ce-toolbar" ? toolbar : null);
+  const block = (top) => {
+    const element = new FakeElement("", { closestMap: { ".codex-editor": codexEditor } });
+    element.getBoundingClientRect = rectAt(top, 60);
+    return element;
+  };
+  const first = block(90);
+  const second = block(150);
+  const textIn = (element) => {
+    const paragraph = new FakeElement("", { closestMap: { ".ce-block": element } });
+    paragraph.isContentEditable = true;
+    paragraph.contains = (node) => node === paragraph;
+    globalThis.document.activeElement = paragraph;
+    return { nodeType: 3, parentElement: paragraph };
+  };
+  return { toolbar, first, second, textIn };
+}
+
+await check("caretBlock finds the block of editable text the caret is in, and nothing else", async () => {
+  const { caretBlock } = await import(jsRoot + "plugins/toolbarCaret/index.js");
+  const { first, textIn } = caretFixture();
+  const text = textIn(first);
+  const paragraph = text.parentElement;
+
+  assert.equal(caretBlock({ rangeCount: 1, focusNode: text }, paragraph), first);
+  const image = new FakeElement("", { closestMap: { ".ce-block": first } });
+  image.contains = (node) => node === image;
+  assert.equal(caretBlock({ rangeCount: 1, focusNode: image }, image), null, "a focused image is not a caret");
+  assert.equal(caretBlock({ rangeCount: 1, focusNode: text }, image), null, "nor is text left behind when the image took focus");
+  assert.equal(caretBlock({ rangeCount: 0, focusNode: null }, paragraph), null);
+  assert.equal(caretBlock(null, paragraph), null);
+});
+
+await check("the toolbar hides over the caret's block and shows again when either moves", async () => {
+  const { attachToolbarCaret, onCaretMoved, CARET_BLOCK_CLASS } = await import(jsRoot + "plugins/toolbarCaret/index.js");
+  const { toolbar, first, second, textIn } = caretFixture();
+  const observers = [];
+  globalThis.MutationObserver = class {
+    constructor(callback) {
+      this.callback = callback;
+      this.targets = [];
+      observers.push(this);
+    }
+    observe(target) {
+      this.targets.push(target);
+    }
+    disconnect() {
+      this.targets = [];
+    }
+  };
+  let selection = null;
+  globalThis.document.getSelection = () => selection;
+
+  attachToolbarCaret();
+  attachToolbarCaret();
+  assert.deepEqual(listenersNamed("onCaretMoved").map((l) => l.type), ["selectionchange", "focusin"], "attached once per page");
+
+  selection = { rangeCount: 1, focusNode: textIn(first) };
+  onCaretMoved();
+  assert.equal(toolbar.classList.contains(CARET_BLOCK_CLASS), true, "toolbar is on the block being typed in");
+  assert.deepEqual(observers[0].targets, [toolbar], "and Editor.js moving it is watched");
+
+  toolbar.getBoundingClientRect = rectAt(160, 30);
+  observers[0].callback();
+  assert.equal(toolbar.classList.contains(CARET_BLOCK_CLASS), false, "pointer took the toolbar to the next block");
+
+  selection = { rangeCount: 1, focusNode: textIn(second) };
+  onCaretMoved();
+  assert.equal(toolbar.classList.contains(CARET_BLOCK_CLASS), true, "caret followed it there");
+
+  toolbar.classList.remove("ce-toolbar--opened");
+  toolbar.getBoundingClientRect = () => assert.fail("a closed toolbar is not measured");
+  observers[0].callback();
+  assert.equal(toolbar.classList.contains(CARET_BLOCK_CLASS), false);
+
+  toolbar.classList.add("ce-toolbar--opened");
+  toolbar.getBoundingClientRect = rectAt(160, 30);
+  observers[0].callback();
+  assert.equal(toolbar.classList.contains(CARET_BLOCK_CLASS), true);
+  globalThis.document.activeElement = new FakeElement("");
+  onCaretMoved();
+  assert.equal(toolbar.classList.contains(CARET_BLOCK_CLASS), false, "an image or field took focus from the text");
+  assert.deepEqual(observers[0].targets, [], "and the toolbar is no longer watched");
 });
 
 console.log(`\n${passed} checks passed`);

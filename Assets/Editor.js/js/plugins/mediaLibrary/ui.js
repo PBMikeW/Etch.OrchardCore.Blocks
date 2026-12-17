@@ -36,11 +36,15 @@ const buttonIcon = `<svg width="20" height="20" viewBox="0 0 20 20" xmlns="http:
     <path d = "M3.15 13.628A7.749 7.749 0 0 0 10 17.75a7.74 7.74 0 0 0 6.305-3.242l-2.387-2.127-2.765 2.244-4.389-4.496-3.614 3.5zm-.787-2.303l4.446-4.371 4.52 4.63 2.534-2.057 3.533 2.797c.23-.734.354-1.514.354-2.324a7.75 7.75 0 1 0-15.387 1.325zM10 20C4.477 20 0 15.523 0 10S4.477 0 10 0s10 4.477 10 10-4.477 10-10 10z" />
 </svg >`;
 
+// Editor-only hint on a selectable image; never saved (save() reads this.data).
+const SELECT_HINT = 'Click to select, then press Delete to remove the image';
+
 export default class Ui {
-    constructor(api, onSelectFile, onAddAlt) {
+    constructor(api, onSelectFile, onAddAlt, onDelete) {
         this.api = api;
         this.onSelectFile = onSelectFile;
         this.onAddAlt = onAddAlt;
+        this.onDelete = onDelete;
         this.nodes = {
             altHint: this.createAltHint(),
             caption: make('div', ['cdx-input', 'media-library-item__caption'], {
@@ -56,6 +60,8 @@ export default class Ui {
         this.nodes.caption.dataset.placeholder = 'Caption...';
 
         this.nodes.imageWrapper.appendChild(this.nodes.image);
+        this.nodes.imageWrapper.classList.add('media-library-item__selectable');
+        this.nodes.imageWrapper.addEventListener('keydown', (event) => this.onImageKeydown(event));
         this.nodes.item.appendChild(this.nodes.imageWrapper);
         this.nodes.item.appendChild(this.nodes.caption);
         this.nodes.item.appendChild(this.nodes.altHint);
@@ -122,6 +128,44 @@ export default class Ui {
         const hasCaption = (this.nodes.caption.textContent || '').trim() !== '';
 
         this.nodes.altHint.hidden = !hasImage || hasAlt || hasCaption;
+    }
+
+    /**
+     * Delete or Backspace on a selected image removes its block.
+     *
+     * An image block has no text to put a caret in (the caption is kept but
+     * hidden), so a click on the picture used to select nothing and the keys
+     * did nothing. The picture is focusable (see applySelectable), a click
+     * focuses it, and the focus ring is the selection. Editor.js's own
+     * Backspace and Delete handling runs first and leaves the event alone:
+     * both bail out when the focused element is not one of the block's inputs.
+     */
+    onImageKeydown(event) {
+        if (event.target !== this.nodes.imageWrapper || !this.onDelete) {
+            return;
+        }
+
+        if (event.key !== 'Delete' && event.key !== 'Backspace') {
+            return;
+        }
+
+        event.preventDefault();
+        event.stopPropagation();
+        this.onDelete(event.key === 'Backspace' ? 'previous' : 'next');
+    }
+
+    /**
+     * Only a block showing an image can be selected; an empty one shows the
+     * "Select an Image" button instead.
+     */
+    applySelectable(hasImage) {
+        if (hasImage) {
+            this.nodes.imageWrapper.tabIndex = 0;
+            this.nodes.imageWrapper.title = SELECT_HINT;
+        } else {
+            this.nodes.imageWrapper.removeAttribute('tabindex');
+            this.nodes.imageWrapper.removeAttribute('title');
+        }
     }
 
     applyAlignment(alignment) {
@@ -202,6 +246,8 @@ export default class Ui {
         } else {
             this.nodes.wrapper.classList.remove('is-empty');
         }
+
+        this.applySelectable(!!toolData.url);
 
         return this.nodes.wrapper;
     }

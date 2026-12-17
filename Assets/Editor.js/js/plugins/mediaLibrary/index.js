@@ -10,7 +10,67 @@ const selectors = {
   mediaApp: '#mediaApp',
   mediaFieldSelectButton: '.mediaFieldSelectButton',
   modalBody: '.modal-body',
+  // OrchardCore's media app pager (OrchardCore.Media/Assets/js/app/
+  // MediaApp/pager.js): every page link is `<a class="page-link" href="#">`.
+  pagerLink: '#mediaApp a.page-link[href="#"]',
 };
+
+let pagerGuardAttached = false;
+
+/**
+ * Keep the media library's pager from jumping the page to the top.
+ *
+ * OrchardCore's pager links are `href="#"` with a Vue click handler that does
+ * not prevent the default, so every Next, Previous or page number also
+ * followed "#": the page under the modal scrolled to its top and the modal's
+ * own list stayed where it was, scrolled down at the pager. Prevent the
+ * navigation (Vue's handler still runs and changes the page), then show the
+ * top of the new page: the modal scrolled to its top, or outside a modal the
+ * media app brought into view. Capture phase on document, once per page, so
+ * it covers the media app wherever it has been moved to and whichever field's
+ * modal it is in.
+ */
+export function attachMediaPagerGuard() {
+  if (pagerGuardAttached) {
+    return;
+  }
+
+  pagerGuardAttached = true;
+
+  document.addEventListener('click', (event) => {
+    const link = event.target && event.target.closest ? event.target.closest(selectors.pagerLink) : null;
+
+    if (!link) {
+      return;
+    }
+
+    event.preventDefault();
+
+    // After Vue has rendered the new page.
+    requestAnimationFrame(() => showTopOfMediaApp(link.closest(selectors.mediaApp)));
+  }, true);
+}
+
+function showTopOfMediaApp(app) {
+  if (!app) {
+    return;
+  }
+
+  const modal = app.closest('.modal');
+
+  if (!modal) {
+    app.scrollIntoView({ block: 'start' });
+    return;
+  }
+
+  // Bootstrap scrolls the .modal itself, or the body of a scrollable dialog.
+  modal.scrollTop = 0;
+  const body = app.closest(selectors.modalBody);
+
+  if (body) {
+    body.scrollTop = 0;
+  }
+}
 
 /**
  * One pick from a caller-supplied picker (the block-editor factory's
@@ -121,6 +181,8 @@ export default class MediaLibraryTool {
       this._openMediaLibrary();
     }, () => {
       this._openSettings();
+    }, (direction) => {
+      this._deleteBlock(direction);
     });
   }
 
@@ -408,9 +470,7 @@ export default class MediaLibraryTool {
         // The settings popover opens for the editor's current block, and a click
         // on this button does not make its block current: put the caret in this
         // block's caption first, which does.
-        const index = this.block && this.block.id && typeof this.api.blocks.getBlockIndex === 'function'
-            ? this.api.blocks.getBlockIndex(this.block.id)
-            : -1;
+        const index = this._blockIndex();
 
         if (index >= 0 && this.api.caret && typeof this.api.caret.setToBlock === 'function') {
             this.api.caret.setToBlock(index, 'end');
@@ -431,6 +491,43 @@ export default class MediaLibraryTool {
     }
 
     /**
+     * This block's index in its editor, or -1 when it cannot be told.
+     */
+    _blockIndex() {
+        return this.block && this.block.id && typeof this.api.blocks.getBlockIndex === 'function'
+            ? this.api.blocks.getBlockIndex(this.block.id)
+            : -1;
+    }
+
+    /**
+     * Removes this block (Delete or Backspace on the selected image) and puts
+     * the caret where those keys leave it in text: Backspace on the block
+     * before, Delete on the one that took this one's place. The page-wide undo
+     * brings the block back, as for any other change.
+     */
+    _deleteBlock(direction) {
+        const index = this._blockIndex();
+
+        if (index < 0) {
+            return;
+        }
+
+        this.api.blocks.delete(index);
+
+        const count = this.api.blocks.getBlocksCount();
+
+        if (!count || !this.api.caret || typeof this.api.caret.setToBlock !== 'function') {
+            return;
+        }
+
+        if (direction === 'previous' && index > 0) {
+            this.api.caret.setToBlock(index - 1, 'end');
+        } else {
+            this.api.caret.setToBlock(Math.min(index, count - 1), 'start');
+        }
+    }
+
+    /**
      * Opens the Orchard Core media library.
      */
     _openMediaLibrary() {
@@ -441,13 +538,17 @@ export default class MediaLibraryTool {
 
         const self = this;
 
+        attachMediaPagerGuard();
+
         $(selectors.mediaApp)
             .detach()
             .appendTo($(this.modalBodyElement).find(selectors.modalBody));
 
         $(selectors.mediaApp).show();
 
-        const modal = new bootstrap.Modal($(this.modalBodyElement)[0]);
+        // One Bootstrap instance per modal element: a new one on every open
+        // stacked another set of listeners on the same element each time.
+        const modal = bootstrap.Modal.getOrCreateInstance($(this.modalBodyElement)[0]);
         modal.show();
 
         $(this.modalBodyElement)
